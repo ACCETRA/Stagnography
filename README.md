@@ -1,82 +1,102 @@
-# Steganography Encoder/Decoder
+# Steganography Studio
 
-This Python project allows users to encode and decode messages using steganography techniques. Steganography is the practice of concealing a message within another non-secret data, such as hiding a message within an image.
+Hide a text message or any file inside an image, then get it back later.
+The payload is written into the least significant bit (LSB) of each RGB
+channel, and the result is saved as a lossless PNG that looks the same as the
+original.
 
-I used this as a password manager but it obviously has many other uses.
+It comes with a **Streamlit web app** and a **command-line tool**. Both use
+the same encoder in [main.py](main.py).
 
-## Table of Contents
+> Semester 7 Information Security project.
 
-- [Installation](#installation)
-- [Usage](#usage)
-- [Methods](#methods)
-- [Examples](#examples)
+## Features
 
-## Installation
+- Hide UTF-8 text or any file (PDF, ZIP, script, media, …) up to 64 MiB.
+- The carrier can be PNG, JPG, BMP, GIF, WEBP or TIFF. The output is always PNG.
+- Shows how much the image can hold, and how much of that the payload uses, before encoding.
+- Hidden files keep their original filename, and the app shows a SHA-256 hash for checking them.
+- Decoding checks the data and tells you if the image was altered or holds no payload.
+- **Decoding never runs anything.** Text is displayed, and files are only saved or offered for download.
 
-1. Clone the repository to your local machine:
+## Quick start
 
-   ```bash
-   git clone https://github.com/your-username/steganography.git
-2. Navigate to the project directory:
-   ```bash
-   cd steganography
-3. Install the required dependencies:
-   ```bash
-   pip install -r requirements.txt
+Requires Python 3.10 or newer.
 
-## Usage
-
-### Command Line Interface (CLI)
-
-To use the command line interface:
-
-```bash
-python main.py --method [encode/decode] --image [path_to_image] --msg [message] --output_file [output_file_name]
+```powershell
+git clone https://github.com/ACCETRA/Stagnography.git
+cd Stagnography
+py -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m streamlit run app.py
 ```
 
-- method: Specify whether you want to encode or decode the image.
-- image: Path to the image file.
-- msg: Message to encode (for encoding only).
-- output_file: Name of the output file (for encoding only).
+On macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` instead.
 
-### Command Line Interface (CLI)
+The app opens in your browser:
 
-To use the graphical user interface (GUI):
-```bash
-python ui.py
+- **Hide data**: upload a carrier image, type a message or pick a file, click
+  **Encode**, then download `encoded.png`.
+- **Reveal data**: upload an encoded PNG and click **Decode** to read the text
+  or download the hidden file.
+
+## Command line
+
+```powershell
+# Hide text
+python main.py encode carrier.png --message "Semester project demo" --output encoded.png
+
+# Hide a file
+python main.py encode carrier.png --file document.pdf --output encoded.png
+
+# Reveal: text is printed, a file is saved under its original name in the current folder
+python main.py decode encoded.png
+
+# Reveal into a file path you choose
+python main.py decode encoded.png --output D:\results\message.txt
+
+# Reveal into a folder (created if missing), keeping the original filename
+python main.py decode encoded.png --output D:\results\
 ```
 
-## Methods
+| Option      | encode                                   | decode                                   |
+|-------------|------------------------------------------|------------------------------------------|
+| `--message` | Text to hide                             | —                                        |
+| `--file`    | File to hide (used instead of `--message`) | —                                      |
+| `--output`  | Output PNG (default `encoded.png`)       | File or folder to save the result in     |
 
-### Encode
-The encode method embeds a message within an image using the least significant bit (LSB) technique. It changes the least significant bit of each pixel's RGB values to encode the message.
-### Decode
-The decode method extracts a message from an encoded image. It reads the least significant bit of each pixel's RGB values to reconstruct the encoded message.
+## How it works
 
-## Examples
+The payload is wrapped in a small packet, and the packet's bits replace the
+lowest bit of each R, G and B value, starting at the top-left pixel:
 
-### CLI
-Encoding
-  ```bash
-  python steganography.py --method encode --image test_img.png --msg "Secret message" --output_file encoded_image
-  ```
-Decoding 
-  ```bash
-  python steganography.py --method decode --image encoded_image.png
-  ```
-## GUI
-1. Run the GUI application:
-  ```bash
-  python steganography_gui.py
-  ```
-2. Choose the mode (Encode/Decode).
-3. Enter the message (for encoding).
-4. Select an image.
-5. Click on the "Proceed" button.
+```
+"STEG2" | type (1 B) | name length (2 B) | filename | payload size (4 B) | payload
+```
 
-## 🤝 Contributing
+- `type` is `0` for text and `1` for a file.
+- Changing only the lowest bit moves each colour value by at most 1, which the
+  eye cannot see.
+- Capacity is about `width × height × 3 ÷ 8` bytes. For example, a 1920×1080
+  image holds about 760 KB.
 
-### Submit a pull request
+When decoding, the header is read first. The magic bytes, payload type and
+lengths are checked against the image size before any data is returned.
 
-If you'd like to contribute, please fork the repository and open a pull request to the `main` branch.
+## Limitations
 
+- **Share the PNG unchanged.** Saving as JPEG, taking a screenshot, cropping,
+  resizing or compressing the image destroys the hidden bits.
+- Messaging apps and social media usually recompress images. Send the PNG as a
+  file or document attachment instead.
+- This is plain LSB steganography with no encryption. Anyone who runs this tool
+  on the image can read the payload, and statistical steganalysis can detect
+  it. Encrypt sensitive data before hiding it.
+
+## Project structure
+
+| File               | Purpose                                         |
+|--------------------|-------------------------------------------------|
+| `main.py`          | Encoder, decoder and CLI                        |
+| `app.py`           | Streamlit web interface                         |
+| `requirements.txt` | Dependencies: NumPy, Pillow, Streamlit          |
