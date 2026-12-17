@@ -14,7 +14,7 @@ import streamlit as st
 from PIL import Image
 
 from main import (TYPE_FILE, TYPE_TEXT, StegoError, decode_payload,
-                  encode_to_png_bytes, _HEADER_FIXED)
+                  encode_to_png_bytes, _capacity)
 
 IMAGE_TYPES = ["png", "jpg", "jpeg", "bmp", "gif", "webp", "tif", "tiff"]
 MAX_FILE = 64 * 1024 * 1024
@@ -41,7 +41,7 @@ def human(n: int) -> str:
 
 def load_preview(data: bytes):
     image = Image.open(io.BytesIO(data))
-    capacity = max(0, image.size[0] * image.size[1] * 3 // 8 - _HEADER_FIXED - 16)
+    capacity = _capacity(image.size[0] * image.size[1] * 3)
     return image, capacity
 
 
