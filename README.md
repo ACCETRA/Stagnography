@@ -24,8 +24,8 @@ the same encoder in [main.py](main.py).
 Requires Python 3.10 or newer.
 
 ```powershell
-git clone https://github.com/ACCETRA/Stagnography.git
-cd Stagnography
+git clone https://github.com/ACCETRA/steganography-studio.git
+cd steganography-studio
 py -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 .\.venv\Scripts\python -m streamlit run app.py
