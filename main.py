@@ -13,15 +13,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-MAGIC = b"STEG2"          # format v2: text + file payloads
+MAGIC = b"STEG3"          # format v3: v2 + CRC32 of the payload
+LEGACY_MAGIC = b"STEG2"   # still decoded, but carries no checksum
 TYPE_TEXT = 0
 TYPE_FILE = 1
 _HEADER_FIXED = len(MAGIC) + 1 + 2  # magic + type + namelen (size follows the name)
+_OVERHEAD = _HEADER_FIXED + 4 + 4  # + payload size + CRC32
 MAX_NAME_LEN = 0xFFFF
 _MAX_FILE = 64 * 1024 * 1024  # refuse to embed files larger than 64 MiB
 
@@ -34,11 +37,15 @@ def _bits(data: bytes) -> np.ndarray:
     return np.unpackbits(np.frombuffer(data, dtype=np.uint8))
 
 
-def capacity_bytes(image_path: str | Path) -> int:
-    """Return usable payload capacity (bytes) for an RGB image carrier."""
+def _capacity(channel_values: int, name: str = "") -> int:
+    return max(0, channel_values // 8 - _OVERHEAD - len(name.encode("utf-8")[:MAX_NAME_LEN]))
+
+
+def capacity_bytes(image_path: str | Path, name: str = "") -> int:
+    """Return exact payload capacity (bytes) of an RGB carrier; pass the file name for file payloads."""
     with Image.open(image_path) as image:
         width, height = image.size
-    return max(0, (width * height * 3) // 8 - _HEADER_FIXED)
+    return _capacity(width * height * 3, name)
 
 
 def _build_packet(payload: bytes, kind: int, name: str = "") -> bytes:
@@ -46,7 +53,8 @@ def _build_packet(payload: bytes, kind: int, name: str = "") -> bytes:
     if len(payload) > 0xFFFFFFFF:
         raise StegoError("Payload is too large to embed.")
     return (MAGIC + struct.pack(">BH", kind, len(name_bytes))
-            + name_bytes + struct.pack(">I", len(payload)) + payload)
+            + name_bytes + struct.pack(">I", len(payload)) + payload
+            + struct.pack(">I", zlib.crc32(payload)))
 
 
 def encode_payload(
@@ -82,7 +90,7 @@ def _embed(image_path, payload: bytes, kind: int, name: str) -> np.ndarray:
     if required_bits > flat.size:
         raise StegoError(
             f"Payload needs {len(payload):,} bytes, but this image holds "
-            f"only {capacity_bytes(image_path):,} bytes."
+            f"only {_capacity(flat.size, name):,} bytes."
         )
     packet_bits = _bits(packet)
     flat[:required_bits] = (flat[:required_bits] & 0xFE) | packet_bits
@@ -115,7 +123,8 @@ def _read_packet(image_path: str | Path) -> tuple[int, str, bytes]:
     if flat.size < _HEADER_FIXED * 8:
         raise StegoError("Image is too small to contain a steganography header.")
     header = np.packbits(flat[:_HEADER_FIXED * 8] & 1).tobytes()
-    if header[: len(MAGIC)] != MAGIC:
+    magic = header[: len(MAGIC)]
+    if magic not in (MAGIC, LEGACY_MAGIC):
         raise StegoError(
             "No supported hidden message was found, or the image was altered."
         )
@@ -130,21 +139,25 @@ def _read_packet(image_path: str | Path) -> tuple[int, str, bytes]:
     raw = np.packbits(flat[_HEADER_FIXED * 8:name_end * 8] & 1).tobytes()
     name = raw.decode("utf-8", errors="replace")
     size = struct.unpack(">I", np.packbits(flat[name_end * 8:size_end * 8] & 1).tobytes())[0]
-    total_bits = size_end * 8 + size * 8
-    if total_bits > flat.size:
+    payload_end = size_end + size
+    end = payload_end + (4 if magic == MAGIC else 0)
+    if end * 8 > flat.size:
         raise StegoError("The hidden payload is incomplete or the image was altered.")
-    payload = np.packbits(flat[size_end * 8:total_bits] & 1).tobytes()
-    if len(payload) != size:
-        raise StegoError("Payload length mismatch; the image was altered.")
+    payload = np.packbits(flat[size_end * 8:payload_end * 8] & 1).tobytes()
+    if magic == MAGIC:
+        crc = struct.unpack(">I", np.packbits(flat[payload_end * 8:end * 8] & 1).tobytes())[0]
+        if crc != zlib.crc32(payload):
+            raise StegoError("Checksum mismatch; the hidden data was altered or corrupted.")
     return kind, name, payload
 
 
 def decode_payload(image_path: str | Path) -> tuple[str, str, bytes]:
     """Decode an image. Returns (kind, name, data) where kind is 'text' or 'file'.
 
-    Includes integrity checks: bit-length validation, length-mismatch
-    detection, UTF-8 validation for text, and trailing-data statistics to
-    warn when the carrier appears to have been re-compressed.
+    Integrity checks: header/length validation, a CRC32 over the payload
+    (detects accidental corruption, not deliberate tampering: it is not a
+    signature), and UTF-8 validation for text. Legacy STEG2 images carry no
+    CRC, so only the length checks apply to them.
     """
     kind, name, payload = _read_packet(image_path)
     if kind == TYPE_TEXT:

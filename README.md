@@ -71,17 +71,23 @@ The payload is wrapped in a small packet, and the packet's bits replace the
 lowest bit of each R, G and B value, starting at the top-left pixel:
 
 ```
-"STEG2" | type (1 B) | name length (2 B) | filename | payload size (4 B) | payload
+"STEG3" | type (1 B) | name length (2 B) | filename | payload size (4 B) | payload | CRC32 (4 B)
 ```
 
 - `type` is `0` for text and `1` for a file.
 - Changing only the lowest bit moves each colour value by at most 1, which the
   eye cannot see.
-- Capacity is about `width × height × 3 ÷ 8` bytes. For example, a 1920×1080
-  image holds about 760 KB.
+- Capacity is exactly `width × height × 3 ÷ 8 − 16` bytes, minus the
+  filename length for file payloads. For example, a 1920×1080 image holds
+  about 760 KB.
 
 When decoding, the header is read first. The magic bytes, payload type and
-lengths are checked against the image size before any data is returned.
+lengths are checked against the image size, and the payload's CRC32 must
+match, before any data is returned. The CRC catches accidental corruption; it
+is not a signature and does not stop deliberate tampering. Images made by the
+older `STEG2` format still decode, but without the CRC check.
+
+Run the tests with `python -m unittest tests/test_main.py`.
 
 ## Limitations
 
